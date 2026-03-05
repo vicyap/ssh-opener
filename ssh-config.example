@@ -1,0 +1,9 @@
+# SSH config for the local machine (add to ~/.ssh/config on the remote machine).
+# ControlMaster keeps a persistent connection so ssh-opener calls are fast.
+
+Host local-machine
+    HostName <tailscale-hostname-or-ip>
+    User <username>
+    ControlMaster auto
+    ControlPath ~/.ssh/sockets/%r@%h-%p
+    ControlPersist 600

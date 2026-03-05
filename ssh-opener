@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -e
+
+# ssh-opener: Open URLs on a local machine's browser from a headless remote.
+# Automatically sets up reverse SSH port forwarding for OAuth callbacks.
+#
+# Usage: ssh-opener <url>
+#
+# Set as $BROWSER on headless machines so CLI tools use it automatically.
+#
+# Configuration (env vars):
+#   SSH_OPENER_LOCALHOST  Required on headless machines. SSH destination for
+#                         the local machine, e.g. "user@laptop.tailnet.ts.net".
+
+URL="$1"
+if [ -z "$URL" ]; then
+  echo "Usage: ssh-opener <url>" >&2
+  exit 1
+fi
+
+# Fall back to native browser if not headless
+if [[ -n "$DISPLAY" || -n "$WAYLAND_DISPLAY" || "$(uname)" == "Darwin" ]]; then
+  open "$URL" 2>/dev/null || xdg-open "$URL" 2>/dev/null
+  exit
+fi
+
+if [ -z "$SSH_OPENER_LOCALHOST" ]; then
+  echo "ssh-opener: SSH_OPENER_LOCALHOST is not set" >&2
+  echo "Set it to the SSH destination of your local machine, e.g.:" >&2
+  echo "  export SSH_OPENER_LOCALHOST=\"user@laptop.tailnet.ts.net\"" >&2
+  exit 1
+fi
+
+# Extract callback port from redirect_uri query parameter
+PORT=$(python3 -c "
+from urllib.parse import urlparse, parse_qs
+import sys
+url = sys.argv[1]
+parsed = urlparse(url)
+params = parse_qs(parsed.query)
+for key in ('redirect_uri', 'redirect_url'):
+    redirect = params.get(key, [''])[0]
+    if redirect:
+        p = urlparse(redirect)
+        if p.port:
+            print(p.port)
+            sys.exit(0)
+" "$URL" 2>/dev/null || true)
+
+# Reverse tunnel: local machine listens on PORT, forwards back to this machine
+if [ -n "$PORT" ]; then
+  ssh -fN -o ExitOnForwardFailure=no -o ConnectTimeout=5 \
+    -R "$PORT:localhost:$PORT" "$SSH_OPENER_LOCALHOST" 2>/dev/null || true
+  echo "ssh-opener: forwarding port $PORT for OAuth callback" >&2
+fi
+
+# Open URL on local machine
+ssh -o ConnectTimeout=5 "$SSH_OPENER_LOCALHOST" "open '$URL'"
